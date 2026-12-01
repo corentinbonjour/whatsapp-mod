@@ -3,6 +3,10 @@ import { createServer } from './server.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 
+// libsignal dumps whole session records, private keys included, through console.info and console.warn.
+console.info = () => {};
+console.warn = () => {};
+
 createServer().listen(PORT, () => console.log(`Interface web sur http://localhost:${PORT}`));
 
 function boot() {
