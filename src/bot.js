@@ -242,12 +242,13 @@ async function removeFrom(groupId, participant, community = false) {
   }
 }
 
-// Removing from the community parent also drops the member from every linked group,
-// but needs the bot to be a community admin. Otherwise fall back to each linked group.
+// Removing from the community parent also drops the member from every linked group.
+// The parent's participant list from WhatsApp can omit the bot even when it is a
+// community admin, so always try it and fall back to each linked group on refusal.
 async function kickMember(jid, sender, ids, scope) {
   const parent = scope.parent && state.groups.get(scope.parent);
   const name = parent?.subject || scope.parent;
-  if (parent && botParticipant(parent)?.admin) {
+  if (scope.parent) {
     const err = await removeFrom(scope.parent, sender, true);
     if (!err) return `de la communauté ${name}`;
     log(`Exclusion de la communauté ${name} refusée (${err}), exclusion groupe par groupe`, {}, 'warn');
