@@ -64,9 +64,11 @@ Une règle entre slashs est une expression régulière JavaScript, toujours inse
 
 Le champ « Tester un message » montre tout de suite si un texte serait bloqué, et par quelle règle.
 
-Les messages des admins du groupe et des numéros de la whitelist ne sont jamais filtrés. L'action par défaut supprime le message. L'option « Supprimer et exclure » retire aussi l'auteur du groupe, une seule fois même s'il a envoyé plusieurs messages.
+Les messages des admins du groupe et des numéros de la whitelist ne sont jamais filtrés. L'action par défaut supprime le message. L'option « Supprimer et exclure » retire aussi l'auteur, une seule fois même s'il a envoyé plusieurs messages.
 
-Avec l'action « Supprimer », l'option « Exclure les récidivistes » (désactivée par défaut) retire l'auteur quand il atteint un nombre de messages supprimés dans le même groupe sur une durée donnée, par exemple 3 messages en 60 minutes. Le compte se base sur l'historique, il tient donc après un redémarrage.
+Avec l'action « Supprimer », l'option « Exclure les récidivistes » (désactivée par défaut) retire l'auteur quand il atteint un nombre de messages supprimés sur une durée donnée, par exemple 3 messages en 60 minutes. Les messages sont comptés sur tous les groupes d'une même communauté, puisque les spammeurs postent souvent une fois dans chaque groupe. Le compte se base sur l'historique, il tient donc après un redémarrage.
+
+Pour un groupe rattaché à une communauté, l'exclusion retire la personne de la communauté entière si le bot est admin de la communauté. Sinon, le bot la retire de chaque groupe de la communauté où il est admin, et elle reste membre de la communauté.
 
 ## Limites de requêtes
 

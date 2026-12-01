@@ -396,7 +396,7 @@ function renderConfig() {
   $("autoKickRow").classList.toggle("disabled", kickAll);
   $("autoKickDesc").textContent = kickAll
     ? "Sans effet, l'action exclut déjà au premier message"
-    : "Exclut l'auteur après plusieurs messages supprimés dans le même groupe";
+    : "Exclut l'auteur après plusieurs messages supprimés dans la même communauté";
   $("autoKickParams").hidden = !cfg.autoKick || kickAll;
   for (const k of ["autoKickCount", "autoKickMinutes"]) if (document.activeElement !== $(k)) $(k).value = cfg[k];
   $("ruleCount").textContent = cfg.patterns.length ? nf.format(cfg.patterns.length) : "";

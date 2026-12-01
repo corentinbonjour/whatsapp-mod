@@ -196,31 +196,75 @@ async function handleMessage(m) {
   await enqueueAction(() => sock.sendMessage(jid, { delete: m.key }));
   let outcome = 'deleted';
 
-  const kickKey = `${jid}|${userPart(sender)}`;
+  const scope = communityOf(jid);
+  const kickKey = `${scope.parent || jid}|${userPart(sender)}`;
   const now = Date.now();
   for (const [k, at] of recentKicks) if (now - at > KICK_MEMORY_MS) recentKicks.delete(k);
   let kick = cfg.action === 'kick';
   let strikes = 0;
   if (!kick && cfg.autoKick) {
     const since = new Date(now - cfg.autoKickMinutes * 60000).toISOString();
-    strikes = countStrikes(jid, base.sender, since) + 1;
+    strikes = countStrikes(scope.groups, base.sender, since) + 1;
     kick = strikes >= cfg.autoKickCount;
   }
+  let label = 'Supprimé';
   if (kick && !recentKicks.has(kickKey)) {
     recentKicks.set(kickKey, now);
-    await enqueueAction(() => sock.groupParticipantsUpdate(jid, [sender], 'remove'));
-    outcome = 'kicked';
+    const where = await kickMember(jid, sender, ids, scope);
+    if (where) {
+      outcome = 'kicked';
+      label = `Supprimé et exclu ${where}${strikes ? ` (${strikes} messages en ${cfg.autoKickMinutes} min)` : ''}`;
+    }
   }
-  const label =
-    outcome !== 'kicked'
-      ? 'Supprimé'
-      : strikes
-        ? `Supprimé et exclu (${strikes} messages en ${cfg.autoKickMinutes} min)`
-        : 'Supprimé et exclu';
   log(`${label}: ${base.sender} dans ${base.group} (${reason})`, {
     ...base,
     outcome,
   });
+}
+
+function communityOf(jid) {
+  const parent = state.groups.get(jid)?.linkedParent;
+  if (!parent) return { parent: null, groups: [jid] };
+  const groups = [...state.groups.values()].filter((g) => g.linkedParent === parent).map((g) => g.id);
+  return { parent, groups: groups.includes(jid) ? groups : [...groups, jid] };
+}
+
+async function removeFrom(groupId, participant, community = false) {
+  try {
+    const res = await enqueueAction(() =>
+      community
+        ? sock.communityParticipantsUpdate(groupId, [participant], 'remove')
+        : sock.groupParticipantsUpdate(groupId, [participant], 'remove'),
+    );
+    return res?.find((r) => r.status !== '200')?.status || null;
+  } catch (e) {
+    return e.message;
+  }
+}
+
+// Removing from the community parent also drops the member from every linked group,
+// but needs the bot to be a community admin. Otherwise fall back to each linked group.
+async function kickMember(jid, sender, ids, scope) {
+  const parent = scope.parent && state.groups.get(scope.parent);
+  const name = parent?.subject || scope.parent;
+  if (parent && botParticipant(parent)?.admin) {
+    const err = await removeFrom(scope.parent, sender, true);
+    if (!err) return `de la communauté ${name}`;
+    log(`Exclusion de la communauté ${name} refusée (${err}), exclusion groupe par groupe`, {}, 'warn');
+  }
+  let removed = 0;
+  const errors = [];
+  for (const id of scope.groups) {
+    const g = state.groups.get(id);
+    const member = id === jid ? { id: sender } : g && botParticipant(g)?.admin && findParticipant(g, ids);
+    if (!member) continue;
+    const err = await removeFrom(id, member.id);
+    if (err) errors.push(`${g?.subject || id}: ${err}`);
+    else removed += 1;
+  }
+  if (errors.length) log(`Exclusion incomplète de ${userPart(sender)}: ${errors.join(', ')}`, {}, 'warn');
+  if (!removed) return null;
+  return scope.parent ? `de ${removed} groupe${removed > 1 ? 's' : ''} de ${name}` : 'du groupe';
 }
 
 function scheduleReconnect(delayMs) {
