@@ -14,7 +14,7 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { DATA_DIR, getConfig } from './config.js';
 import { addEvent, countStrikes } from './db.js';
-import { extractText, findSpam } from './filter.js';
+import { albumParentId, extractText, findSpam } from './filter.js';
 import { pictureVersion, syncPictures } from './pictures.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -34,6 +34,7 @@ let saveTimer;
 let actionQueue = Promise.resolve();
 let lastActionAt = 0;
 const recentKicks = new Map();
+const albums = new Map();
 
 export function log(msg, extra = {}, level = 'info') {
   const entry = { at: new Date().toISOString(), msg, level, ...extra };
@@ -159,6 +160,12 @@ async function handleMessage(m) {
   const cfg = getConfig();
   if (!cfg.enabledGroups.includes(jid)) return;
 
+  const album = trackAlbum(jid, m);
+  if (album?.spam) {
+    await enqueueAction(() => sock.sendMessage(jid, { delete: m.key }));
+    return;
+  }
+
   const text = extractText(m.message);
   if (!text) return;
   const reason = findSpam(text, cfg);
@@ -195,6 +202,7 @@ async function handleMessage(m) {
 
   await enqueueAction(() => sock.sendMessage(jid, { delete: m.key }));
   let outcome = 'deleted';
+  const albumDeleted = album ? await deleteAlbum(jid, album, m.key) : 0;
 
   const scope = communityOf(jid);
   const kickKey = `${scope.parent || jid}|${userPart(sender)}`;
@@ -216,10 +224,33 @@ async function handleMessage(m) {
       label = `Supprimé et exclu ${where}${strikes ? ` (${strikes} messages en ${cfg.autoKickMinutes} min)` : ''}`;
     }
   }
-  log(`${label}: ${base.sender} dans ${base.group} (${reason})`, {
+  const extra = albumDeleted ? `, ${albumDeleted} autre${albumDeleted > 1 ? 's' : ''} média${albumDeleted > 1 ? 's' : ''} de l'album` : '';
+  log(`${label}: ${base.sender} dans ${base.group} (${reason}${extra})`, {
     ...base,
     outcome,
   });
+}
+
+// An album arrives as one container message plus one message per photo, and only the
+// captioned one carries text. Remember the members so the whole album can go once one is spam.
+function trackAlbum(jid, m) {
+  const parentId = m.message.albumMessage ? m.key.id : albumParentId(m.message);
+  if (!parentId) return null;
+  const now = Date.now();
+  for (const [k, a] of albums) if (now - a.at > KICK_MEMORY_MS) albums.delete(k);
+  const k = `${jid}|${parentId}`;
+  let album = albums.get(k);
+  if (!album) albums.set(k, (album = { at: now, keys: [], spam: false }));
+  album.keys.push(m.key);
+  return album;
+}
+
+async function deleteAlbum(jid, album, spamKey) {
+  album.spam = true;
+  const rest = album.keys.filter((k) => k.id !== spamKey.id);
+  album.keys = [];
+  for (const key of rest) await enqueueAction(() => sock.sendMessage(jid, { delete: key }));
+  return rest.length;
 }
 
 function communityOf(jid) {

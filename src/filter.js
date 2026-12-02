@@ -45,7 +45,22 @@ const WRAPPERS = [
   'viewOnceMessageV2Extension',
   'documentWithCaptionMessage',
   'editedMessage',
+  'associatedChildMessage',
 ];
+
+const MEDIA_ALBUM = [1, 'MEDIA_ALBUM'];
+
+export function albumParentId(message) {
+  let msg = message;
+  for (let i = 0; i < 6 && msg; i++) {
+    const assoc = msg.messageContextInfo?.messageAssociation;
+    if (MEDIA_ALBUM.includes(assoc?.associationType) && assoc.parentMessageKey?.id) return assoc.parentMessageKey.id;
+    const key = WRAPPERS.find((k) => msg[k]?.message);
+    if (!key) break;
+    msg = msg[key].message;
+  }
+  return null;
+}
 
 export function extractText(message) {
   let msg = message;
