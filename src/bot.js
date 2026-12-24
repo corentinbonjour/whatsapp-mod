@@ -4,8 +4,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  WAMessageStatus,
   areJidsSameUser,
   fetchLatestWaWebVersion,
+  generateMessageIDV2,
   isJidGroup,
   jidNormalizedUser,
   useMultiFileAuthState,
@@ -22,6 +24,10 @@ const GROUPS_FILE = path.join(DATA_DIR, 'groups.json');
 const ACTION_GAP_MS = 1500;
 const KICK_MEMORY_MS = 10 * 60 * 1000;
 const REFUSED_MAX_RETRIES = 2;
+const DELETE_MAX_ATTEMPTS = 4;
+const DELETE_RETRY_MS = 5000;
+const DELETE_MEMORY_MS = 5 * 60 * 1000;
+const CATCH_UP_MS = 60 * 60 * 1000;
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' });
 
 export const state = { status: 'starting', qr: null, me: null, groups: loadGroups() };
@@ -35,6 +41,8 @@ let actionQueue = Promise.resolve();
 let lastActionAt = 0;
 const recentKicks = new Map();
 const albums = new Map();
+const pendingDeletes = new Map();
+const seenMessages = new Map();
 
 export function log(msg, extra = {}, level = 'info') {
   const entry = { at: new Date().toISOString(), msg, level, ...extra };
@@ -154,15 +162,59 @@ function enqueueAction(fn) {
   return run;
 }
 
+function alreadySeen(key) {
+  const now = Date.now();
+  for (const [k, at] of seenMessages) {
+    if (now - at <= CATCH_UP_MS) break;
+    seenMessages.delete(k);
+  }
+  const k = `${key.remoteJid}|${key.id}`;
+  if (seenMessages.has(k)) return true;
+  seenMessages.set(k, now);
+  return false;
+}
+
+// sendMessage resolves before WhatsApp accepts the delete. A refusal only shows up
+// later as an ERROR status on our own message, see onMessagesUpdate.
+async function deleteMessage(key, attempt = 1) {
+  const now = Date.now();
+  for (const [id, p] of pendingDeletes) if (now - p.at > DELETE_MEMORY_MS) pendingDeletes.delete(id);
+  const messageId = generateMessageIDV2(sock.user?.id);
+  pendingDeletes.set(messageId, { key, attempt, at: now });
+  await enqueueAction(() =>
+    sock.sendMessage(key.remoteJid, { delete: key }, { messageId, useCachedGroupMetadata: attempt === 1 }),
+  );
+}
+
+function onMessagesUpdate(updates) {
+  for (const { key, update } of updates) {
+    const pending = update.status === WAMessageStatus.ERROR && pendingDeletes.get(key.id);
+    if (!pending) continue;
+    pendingDeletes.delete(key.id);
+    const group = state.groups.get(pending.key.remoteJid)?.subject || pending.key.remoteJid;
+    const code = update.messageStubParameters?.[0] || 'inconnu';
+    if (pending.attempt >= DELETE_MAX_ATTEMPTS) {
+      log(`Suppression refusée par WhatsApp dans ${group} (code ${code}) après ${pending.attempt} essais, message encore visible`, {}, 'error');
+      continue;
+    }
+    log(`Suppression refusée par WhatsApp dans ${group} (code ${code}), nouvel essai`, {}, 'warn');
+    setTimeout(() => {
+      deleteMessage(pending.key, pending.attempt + 1).catch((e) => log(`Erreur suppression dans ${group}: ${e.message}`, {}, 'error'));
+    }, DELETE_RETRY_MS * pending.attempt);
+  }
+}
+
 async function handleMessage(m) {
   const jid = m.key.remoteJid;
   if (!isJidGroup(jid) || m.key.fromMe || !m.message) return;
   const cfg = getConfig();
   if (!cfg.enabledGroups.includes(jid)) return;
 
+  if (alreadySeen(m.key)) return;
+
   const album = trackAlbum(jid, m);
   if (album?.spam) {
-    await enqueueAction(() => sock.sendMessage(jid, { delete: m.key }));
+    await deleteMessage(m.key);
     return;
   }
 
@@ -200,9 +252,9 @@ async function handleMessage(m) {
     return;
   }
 
-  await enqueueAction(() => sock.sendMessage(jid, { delete: m.key }));
+  await deleteMessage(m.key);
   let outcome = 'deleted';
-  const albumDeleted = album ? await deleteAlbum(jid, album, m.key) : 0;
+  const albumDeleted = album ? await deleteAlbum(album, m.key) : 0;
 
   const scope = communityOf(jid);
   const kickKey = `${scope.parent || jid}|${userPart(sender)}`;
@@ -245,11 +297,11 @@ function trackAlbum(jid, m) {
   return album;
 }
 
-async function deleteAlbum(jid, album, spamKey) {
+async function deleteAlbum(album, spamKey) {
   album.spam = true;
   const rest = album.keys.filter((k) => k.id !== spamKey.id);
   album.keys = [];
-  for (const key of rest) await enqueueAction(() => sock.sendMessage(jid, { delete: key }));
+  for (const key of rest) await deleteMessage(key);
   return rest.length;
 }
 
@@ -387,12 +439,14 @@ export async function start() {
   });
 
   current.ev.on('messages.upsert', ({ messages, type }) => {
-    if (type !== 'notify') return;
     for (const m of messages) {
+      // 'append' carries what was sent while the bot was disconnected, plus older history.
+      if (type !== 'notify' && Date.now() - Number(m.messageTimestamp) * 1000 > CATCH_UP_MS) continue;
       handleMessage(m).catch((e) => log(`Erreur traitement message: ${e.message}`, {}, 'error'));
     }
   });
 
+  current.ev.on('messages.update', onMessagesUpdate);
   current.ev.on('groups.upsert', onGroupsUpsert);
   current.ev.on('groups.update', onGroupsUpdate);
   current.ev.on('group-participants.update', onParticipantsUpdate);

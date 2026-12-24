@@ -74,7 +74,9 @@ Pour un groupe rattaché à une communauté, l'exclusion retire la personne de l
 
 WhatsApp limite le nombre de requêtes par compte. Le bot n'en envoie que pour supprimer un message ou exclure quelqu'un, avec au moins 1,5 seconde entre deux actions. La liste des groupes ne se recharge que sur un clic sur Actualiser. Si WhatsApp répond `rate-overlimit`, attendez quelques minutes avant de réessayer.
 
-Après une coupure, le bot se reconnecte avec un délai qui double à chaque essai, jusqu'à cinq minutes. Si WhatsApp ferme la session parce qu'un autre appareil l'a reprise, il fait deux essais à dix secondes d'intervalle puis s'arrête. Un bouton Reconnecter apparaît alors dans l'interface.
+WhatsApp refuse parfois une suppression après coup (code 479). Le bot la relance alors jusqu'à trois fois avec une liste de membres à jour. L'historique affiche un avertissement à chaque refus, et une erreur si le message est resté visible.
+
+Les messages envoyés pendant une coupure de moins d'une heure sont filtrés à la reconnexion. Après une coupure, le bot se reconnecte avec un délai qui double à chaque essai, jusqu'à cinq minutes. Si WhatsApp ferme la session parce qu'un autre appareil l'a reprise, il fait deux essais à dix secondes d'intervalle puis s'arrête. Un bouton Reconnecter apparaît alors dans l'interface.
 
 ## Historique
 
