@@ -96,6 +96,15 @@
           <input class="input num" type="number" id="burstSeconds" min="5" max="600" step="1" aria-label="Durée en secondes">
           <span>secondes</span>
         </div>
+        <label class="setting">
+          <span class="txt"><b>Bloquer les messages dès l'arrivée</b><span>Supprime le message et exclut l'auteur s'il poste juste après avoir rejoint le groupe</span></span>
+          <input type="checkbox" class="switch" role="switch" id="fastJoin">
+        </label>
+        <div class="setting-sub" id="fastJoinParams" hidden>
+          <span>Moins de</span>
+          <input class="input num" type="number" id="fastJoinSeconds" min="3" max="300" step="1" aria-label="Durée en secondes après l'arrivée">
+          <span>secondes après l'arrivée</span>
+        </div>
         <label class="setting" id="autoKickRow">
           <span class="txt"><b>Exclure les récidivistes</b><span id="autoKickDesc"></span></span>
           <input type="checkbox" class="switch" role="switch" id="autoKick">
@@ -174,7 +183,7 @@ let saving = false;
 let saveAgain = false;
 let lastState = null;
 let editing = null;
-const NUMBERS = ["autoKickCount", "autoKickMinutes", "burstGroups", "burstSeconds"];
+const NUMBERS = ["autoKickCount", "autoKickMinutes", "burstGroups", "burstSeconds", "fastJoinSeconds"];
 
 const isRegex = (p) => /^\/.+\/[a-z]*$/s.test(p);
 function patternError(p) {
@@ -412,6 +421,8 @@ function renderConfig() {
   $("autoKickParams").hidden = !cfg.autoKick || kickAll;
   $("burst").checked = cfg.burst;
   $("burstParams").hidden = !cfg.burst;
+  $("fastJoin").checked = cfg.fastJoin;
+  $("fastJoinParams").hidden = !cfg.fastJoin;
   for (const k of NUMBERS) if (document.activeElement !== $(k)) $(k).value = cfg[k];
   $("ruleCount").textContent = cfg.patterns.length ? nf.format(cfg.patterns.length) : "";
   $("wlCount").textContent = cfg.whitelist.length ? nf.format(cfg.whitelist.length) : "";
@@ -488,6 +499,7 @@ segmented($("action"), (v) => updateConfig((c) => { c.action = v; }));
 $("blockInviteLinks").addEventListener("change", (e) => updateConfig((c) => { c.blockInviteLinks = e.target.checked; }));
 $("ignoreAdmins").addEventListener("change", (e) => updateConfig((c) => { c.ignoreAdmins = e.target.checked; }));
 $("autoKick").addEventListener("change", (e) => updateConfig((c) => { c.autoKick = e.target.checked; }));
+$("fastJoin").addEventListener("change", (e) => updateConfig((c) => { c.fastJoin = e.target.checked; }));
 $("burst").addEventListener("change", (e) => updateConfig((c) => { c.burst = e.target.checked; }));
 for (const k of NUMBERS) {
   $(k).addEventListener("change", (e) => {

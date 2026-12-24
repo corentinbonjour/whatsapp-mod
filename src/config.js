@@ -18,6 +18,8 @@ const DEFAULTS = {
   burst: false,
   burstGroups: 4,
   burstSeconds: 15,
+  fastJoin: false,
+  fastJoinSeconds: 10,
 };
 
 function load() {
@@ -59,6 +61,8 @@ export function sanitize(c = {}) {
     burst: c.burst === true,
     burstGroups: intIn(c.burstGroups, 2, 20, DEFAULTS.burstGroups),
     burstSeconds: intIn(c.burstSeconds, 5, 600, DEFAULTS.burstSeconds),
+    fastJoin: c.fastJoin === true,
+    fastJoinSeconds: intIn(c.fastJoinSeconds, 3, 300, DEFAULTS.fastJoinSeconds),
   };
 }
 

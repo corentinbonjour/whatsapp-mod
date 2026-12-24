@@ -33,6 +33,15 @@ db.exec(`
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS joins (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id TEXT NOT NULL,
+    user     TEXT NOT NULL,
+    phone    TEXT,
+    at       INTEGER NOT NULL,
+    delay_ms INTEGER,
+    UNIQUE (group_id, user, at)
+  );
   CREATE TABLE IF NOT EXISTS deletes (
     id      TEXT PRIMARY KEY,
     target  TEXT NOT NULL,
@@ -158,6 +167,28 @@ export function getStats() {
     )
     .get(midnight.toISOString());
   return { deleted: r.deleted, kicked: r.kicked, today: r.today, lastActionAt: r.lastActionAt, since: r.since };
+}
+
+const JOIN_RETENTION_MS = 60 * 86400000;
+
+export function saveJoin(groupId, user, phone, at) {
+  db.prepare('DELETE FROM joins WHERE at < ?').run(Date.now() - JOIN_RETENTION_MS);
+  db.prepare('INSERT OR IGNORE INTO joins (group_id, user, phone, at) VALUES (?, ?, ?, ?)').run(groupId, user, phone, at);
+}
+
+// Time between the author's latest arrival before `sentAt` and this post. The first one is kept for stats.
+export function delaySinceJoin(groupId, users, sentAt) {
+  const marks = users.map(() => '?').join(', ');
+  const r = db
+    .prepare(
+      `SELECT id, at FROM joins WHERE group_id = ? AND at <= ? AND (user IN (${marks}) OR phone IN (${marks}))
+       ORDER BY at DESC LIMIT 1`,
+    )
+    .get(groupId, sentAt, ...users, ...users);
+  if (!r) return null;
+  const delay = sentAt - r.at;
+  db.prepare('UPDATE joins SET delay_ms = ? WHERE id = ? AND (delay_ms IS NULL OR delay_ms > ?)').run(delay, r.id, delay);
+  return delay;
 }
 
 const DELETE_RETENTION_MS = 3 * 86400000;
