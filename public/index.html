@@ -85,6 +85,17 @@
             <button type="button" data-v="kick" aria-pressed="false">Supprimer et exclure</button>
           </div>
         </div>
+        <label class="setting">
+          <span class="txt"><b>Bloquer les envois en rafale</b><span>Supprime les messages et exclut l'auteur s'il poste dans plusieurs groupes presque en même temps</span></span>
+          <input type="checkbox" class="switch" role="switch" id="burst">
+        </label>
+        <div class="setting-sub" id="burstParams" hidden>
+          <span>Dès</span>
+          <input class="input num" type="number" id="burstGroups" min="2" max="20" step="1" aria-label="Nombre de groupes">
+          <span>groupes en</span>
+          <input class="input num" type="number" id="burstSeconds" min="5" max="600" step="1" aria-label="Durée en secondes">
+          <span>secondes</span>
+        </div>
         <label class="setting" id="autoKickRow">
           <span class="txt"><b>Exclure les récidivistes</b><span id="autoKickDesc"></span></span>
           <input type="checkbox" class="switch" role="switch" id="autoKick">
@@ -163,6 +174,7 @@ let saving = false;
 let saveAgain = false;
 let lastState = null;
 let editing = null;
+const NUMBERS = ["autoKickCount", "autoKickMinutes", "burstGroups", "burstSeconds"];
 
 const isRegex = (p) => /^\/.+\/[a-z]*$/s.test(p);
 function patternError(p) {
@@ -398,7 +410,9 @@ function renderConfig() {
     ? "Sans effet, l'action exclut déjà au premier message"
     : "Exclut l'auteur après plusieurs messages supprimés dans la même communauté";
   $("autoKickParams").hidden = !cfg.autoKick || kickAll;
-  for (const k of ["autoKickCount", "autoKickMinutes"]) if (document.activeElement !== $(k)) $(k).value = cfg[k];
+  $("burst").checked = cfg.burst;
+  $("burstParams").hidden = !cfg.burst;
+  for (const k of NUMBERS) if (document.activeElement !== $(k)) $(k).value = cfg[k];
   $("ruleCount").textContent = cfg.patterns.length ? nf.format(cfg.patterns.length) : "";
   $("wlCount").textContent = cfg.whitelist.length ? nf.format(cfg.whitelist.length) : "";
   renderList("patterns");
@@ -474,7 +488,8 @@ segmented($("action"), (v) => updateConfig((c) => { c.action = v; }));
 $("blockInviteLinks").addEventListener("change", (e) => updateConfig((c) => { c.blockInviteLinks = e.target.checked; }));
 $("ignoreAdmins").addEventListener("change", (e) => updateConfig((c) => { c.ignoreAdmins = e.target.checked; }));
 $("autoKick").addEventListener("change", (e) => updateConfig((c) => { c.autoKick = e.target.checked; }));
-for (const k of ["autoKickCount", "autoKickMinutes"]) {
+$("burst").addEventListener("change", (e) => updateConfig((c) => { c.burst = e.target.checked; }));
+for (const k of NUMBERS) {
   $(k).addEventListener("change", (e) => {
     const el = e.target;
     const n = el.value === "" ? cfg[k] : Math.min(Math.max(Math.round(Number(el.value)), Number(el.min)), Number(el.max));
