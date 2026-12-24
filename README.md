@@ -68,6 +68,8 @@ Les messages des admins du groupe et des numéros de la whitelist ne sont jamais
 
 Avec l'action « Supprimer », l'option « Exclure les récidivistes » (désactivée par défaut) retire l'auteur quand il atteint un nombre de messages supprimés sur une durée donnée, par exemple 3 messages en 60 minutes. Les messages sont comptés sur tous les groupes d'une même communauté, puisque les spammeurs postent souvent une fois dans chaque groupe. Le compte se base sur l'historique, il tient donc après un redémarrage.
 
+L'option « Bloquer les envois en rafale » (désactivée par défaut) vise les auteurs qui postent dans plusieurs groupes surveillés presque en même temps, par exemple 4 groupes en 15 secondes, quel que soit le contenu. Le bot supprime ces messages et exclut l'auteur. L'écart est mesuré sur l'heure d'envoi donnée par WhatsApp, un message reçu en retard compte donc quand même. Les admins d'un groupe de la communauté (si « Épargner les admins » est activé) et la whitelist ne sont pas concernés.
+
 Pour un groupe rattaché à une communauté, l'exclusion retire la personne de la communauté entière, ce qui demande que le bot soit admin de la communauté. Si WhatsApp refuse, le bot la retire de chaque groupe de la communauté où il est admin, elle reste alors membre de la communauté, et l'historique affiche un avertissement avec le code d'erreur.
 
 ## Limites de requêtes

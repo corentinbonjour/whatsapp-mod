@@ -62,13 +62,44 @@ export function albumParentId(message) {
   return null;
 }
 
-export function extractText(message) {
+function unwrap(message) {
   let msg = message;
   for (let i = 0; i < 5 && msg; i++) {
     const key = WRAPPERS.find((k) => msg[k]?.message);
     if (!key) break;
     msg = msg[key].message;
   }
+  return msg;
+}
+
+const CONTENT = [
+  'conversation',
+  'extendedTextMessage',
+  'imageMessage',
+  'videoMessage',
+  'audioMessage',
+  'documentMessage',
+  'stickerMessage',
+  'contactMessage',
+  'contactsArrayMessage',
+  'locationMessage',
+  'groupInviteMessage',
+  'eventMessage',
+  'albumMessage',
+  'pollCreationMessage',
+  'pollCreationMessageV2',
+  'pollCreationMessageV3',
+];
+
+// False for reactions, votes, edits, deletions and other protocol traffic.
+export function isNewPost(message) {
+  if (message?.editedMessage) return false;
+  const msg = unwrap(message);
+  return Boolean(msg) && CONTENT.some((k) => msg[k]);
+}
+
+export function extractText(message) {
+  const msg = unwrap(message);
   if (!msg) return '';
   const poll = msg.pollCreationMessage || msg.pollCreationMessageV2 || msg.pollCreationMessageV3;
   return [

@@ -16,7 +16,7 @@ import pino from 'pino';
 import QRCode from 'qrcode';
 import { DATA_DIR, getConfig } from './config.js';
 import { addEvent, countStrikes } from './db.js';
-import { albumParentId, extractText, findSpam } from './filter.js';
+import { albumParentId, extractText, findSpam, isNewPost } from './filter.js';
 import { pictureVersion, syncPictures } from './pictures.js';
 
 const AUTH_DIR = path.join(DATA_DIR, 'auth');
@@ -28,6 +28,7 @@ const DELETE_MAX_ATTEMPTS = 4;
 const DELETE_RETRY_MS = 5000;
 const DELETE_MEMORY_MS = 5 * 60 * 1000;
 const CATCH_UP_MS = 60 * 60 * 1000;
+const BURST_MEMORY_MS = 15 * 60 * 1000;
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' });
 
 export const state = { status: 'starting', qr: null, me: null, groups: loadGroups() };
@@ -41,6 +42,7 @@ let actionQueue = Promise.resolve();
 let lastActionAt = 0;
 const recentKicks = new Map();
 const albums = new Map();
+const bursts = new Map();
 const pendingDeletes = new Map();
 const seenMessages = new Map();
 
@@ -218,11 +220,70 @@ async function handleMessage(m) {
     return;
   }
 
+  const post = trackBurst(m, album, cfg);
   const text = extractText(m.message);
-  if (!text) return;
-  const reason = findSpam(text, cfg);
-  if (!reason) return;
+  const reason = text && findSpam(text, cfg);
+  if (reason) {
+    if (post) post.done = true;
+    await moderate(m, album, reason, cfg);
+  }
 
+  const burst = post ? burstPosts(post, cfg) : [];
+  for (const b of burst) b.done = true;
+  for (const b of burst) {
+    try {
+      await moderate(b.m, b.album, `message dans ${cfg.burstGroups} groupes en moins de ${cfg.burstSeconds} s`, cfg, true);
+    } catch (e) {
+      log(`Erreur traitement message: ${e.message}`, {}, 'error');
+    }
+  }
+}
+
+// Kept per author across every watched group. Times are WhatsApp's own send times, so
+// a message delivered late still counts at the moment it was posted.
+function trackBurst(m, album, cfg) {
+  if (!cfg.burst || !isNewPost(m.message) || album?.tracked) return null;
+  const ids = [m.key.participant, m.key.participantAlt].filter(Boolean);
+  if (isTrusted(m.key.remoteJid, ids, cfg)) return null;
+  if (album) album.tracked = true;
+  const now = Date.now();
+  for (const [k, a] of bursts) if (now - a.at > BURST_MEMORY_MS) bursts.delete(k);
+  const k = userPart(ids.find((id) => id.endsWith('@lid')) || ids[0]);
+  let author = bursts.get(k);
+  if (!author) bursts.set(k, (author = { posts: [], flagged: false }));
+  author.at = now;
+  author.posts = author.posts.filter((p) => now - p.seenAt <= BURST_MEMORY_MS);
+  const post = { m, album, author, jid: m.key.remoteJid, sentAt: Number(m.messageTimestamp) * 1000, seenAt: now, done: false };
+  author.posts.push(post);
+  return post;
+}
+
+function isTrusted(jid, ids, cfg) {
+  const { parent, groups } = communityOf(jid);
+  const found = [parent, ...groups].map((id) => findParticipant(state.groups.get(id), ids)).filter(Boolean);
+  if (cfg.ignoreAdmins && found.some((p) => p.admin)) return true;
+  const wl = cfg.whitelist.map(digits).filter(Boolean);
+  return [...ids, ...found.flatMap(idsOf)].some((id) => wl.includes(digits(userPart(id))));
+}
+
+function burstPosts(post, cfg) {
+  const { author } = post;
+  if (author.flagged) return post.done ? [] : [post];
+  const span = cfg.burstSeconds * 1000;
+  for (const first of author.posts) {
+    const inWindow = author.posts.filter((p) => p.sentAt >= first.sentAt && p.sentAt - first.sentAt <= span);
+    if (new Set(inWindow.map((p) => p.jid)).size < cfg.burstGroups) continue;
+    author.flagged = true;
+    const pending = inWindow.filter((p) => !p.done);
+    // Everything may already be gone through a text rule, the author still has to be removed.
+    return pending.length ? pending : [post];
+  }
+  return [];
+}
+
+async function moderate(m, album, reason, cfg, forceKick = false) {
+  const jid = m.key.remoteJid;
+  const text = extractText(m.message);
   const sender = m.key.participant;
   const meta = await getGroup(jid);
   const p = findParticipant(meta, [sender]);
@@ -235,7 +296,7 @@ async function handleMessage(m) {
     sender: phone ? userPart(phone) : userPart(sender),
     name: m.pushName || '',
     reason,
-    excerpt: text.slice(0, 200),
+    excerpt: text.slice(0, 200) || '(sans texte)',
   };
 
   const wl = cfg.whitelist.map(digits).filter(Boolean);
@@ -260,7 +321,7 @@ async function handleMessage(m) {
   const kickKey = `${scope.parent || jid}|${userPart(sender)}`;
   const now = Date.now();
   for (const [k, at] of recentKicks) if (now - at > KICK_MEMORY_MS) recentKicks.delete(k);
-  let kick = cfg.action === 'kick';
+  let kick = forceKick || cfg.action === 'kick';
   let strikes = 0;
   if (!kick && cfg.autoKick) {
     const since = new Date(now - cfg.autoKickMinutes * 60000).toISOString();
