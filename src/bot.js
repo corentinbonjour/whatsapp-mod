@@ -5,6 +5,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   WAMessageStatus,
+  WAMessageStubType,
   areJidsSameUser,
   fetchLatestWaWebVersion,
   generateMessageIDV2,
@@ -15,7 +16,7 @@ import makeWASocket, {
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { DATA_DIR, getConfig } from './config.js';
-import { addEvent, countStrikes, findDelete, saveDelete } from './db.js';
+import { addEvent, countStrikes, delaySinceJoin, findDelete, saveDelete, saveJoin } from './db.js';
 import { albumParentId, extractText, findSpam, isNewPost } from './filter.js';
 import { pictureVersion, syncPictures } from './pictures.js';
 
@@ -31,6 +32,11 @@ const RESEND_GAP_MS = 5 * 60 * 1000;
 const RESEND_MAX = 6;
 const CATCH_UP_MS = 60 * 60 * 1000;
 const BURST_MEMORY_MS = 15 * 60 * 1000;
+const JOIN_STUBS = [
+  WAMessageStubType.GROUP_PARTICIPANT_ADD,
+  WAMessageStubType.GROUP_PARTICIPANT_INVITE,
+  WAMessageStubType.GROUP_PARTICIPANT_ADD_REQUEST_JOIN,
+];
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' });
 
 export const state = { status: 'starting', qr: null, me: null, groups: loadGroups() };
@@ -259,12 +265,14 @@ async function handleMessage(m) {
   const post = trackBurst(m, album, cfg);
   const text = extractText(m.message);
   const reason = text && findSpam(text, cfg);
-  if (reason) {
+  if (post && (await moderateFastJoin(post, cfg))) {
+    // Already handled, and the author removed.
+  } else if (reason) {
     if (post) post.done = true;
     await moderate(m, album, reason, cfg);
   }
 
-  const burst = post ? burstPosts(post, cfg) : [];
+  const burst = post && cfg.burst ? burstPosts(post, cfg) : [];
   for (const b of burst) b.done = true;
   for (const b of burst) {
     try {
@@ -275,10 +283,34 @@ async function handleMessage(m) {
   }
 }
 
+async function moderateFastJoin(post, cfg) {
+  const delay = delaySinceJoin(post.jid, post.users, post.sentAt);
+  if (!cfg.fastJoin || post.done || delay === null || delay > cfg.fastJoinSeconds * 1000) return false;
+  post.done = true;
+  await moderate(post.m, post.album, `message ${Math.round(delay / 1000)} s après son arrivée`, cfg, true);
+  return true;
+}
+
+// The arrival notice can reach the bot after the message it precedes, so posts already
+// received are checked again.
+async function handleJoin(m) {
+  const jid = m.key.remoteJid;
+  const cfg = getConfig();
+  if (!cfg.enabledGroups.includes(jid)) return;
+  const joined = (m.messageStubParameters || []).map((p) => JSON.parse(p));
+  for (const p of joined) {
+    const phone = idsOf(p).find((id) => id.endsWith('@s.whatsapp.net'));
+    saveJoin(jid, userPart(p.id), phone ? userPart(phone) : null, Number(m.messageTimestamp) * 1000);
+  }
+  const users = new Set(joined.flatMap(idsOf).map(userPart));
+  const early = [...bursts.values()].flatMap((a) => a.posts).filter((p) => p.jid === jid && p.users.some((u) => users.has(u)));
+  for (const post of early) await moderateFastJoin(post, cfg);
+}
+
 // Kept per author across every watched group. Times are WhatsApp's own send times, so
 // a message delivered late still counts at the moment it was posted.
 function trackBurst(m, album, cfg) {
-  if (!cfg.burst || !isNewPost(m.message) || album?.tracked) return null;
+  if (!isNewPost(m.message) || album?.tracked) return null;
   const ids = [m.key.participant, m.key.participantAlt].filter(Boolean);
   if (isTrusted(m.key.remoteJid, ids, cfg)) return null;
   if (album) album.tracked = true;
@@ -289,7 +321,7 @@ function trackBurst(m, album, cfg) {
   if (!author) bursts.set(k, (author = { posts: [], flagged: false }));
   author.at = now;
   author.posts = author.posts.filter((p) => now - p.seenAt <= BURST_MEMORY_MS);
-  const post = { m, album, author, jid: m.key.remoteJid, sentAt: Number(m.messageTimestamp) * 1000, seenAt: now, done: false };
+  const post = { m, album, author, users: ids.map(userPart), jid: m.key.remoteJid, sentAt: Number(m.messageTimestamp) * 1000, seenAt: now, done: false };
   author.posts.push(post);
   return post;
 }
@@ -541,7 +573,8 @@ export async function start() {
     for (const m of messages) {
       // 'append' carries what was sent while the bot was disconnected, plus older history.
       if (type !== 'notify' && Date.now() - Number(m.messageTimestamp) * 1000 > CATCH_UP_MS) continue;
-      handleMessage(m).catch((e) => log(`Erreur traitement message: ${e.message}`, {}, 'error'));
+      const handle = JOIN_STUBS.includes(m.messageStubType) ? handleJoin : handleMessage;
+      handle(m).catch((e) => log(`Erreur traitement message: ${e.message}`, {}, 'error'));
     }
   });
 

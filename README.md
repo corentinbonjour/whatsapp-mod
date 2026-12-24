@@ -70,6 +70,8 @@ Avec l'action « Supprimer », l'option « Exclure les récidivistes » (désact
 
 L'option « Bloquer les envois en rafale » (désactivée par défaut) vise les auteurs qui postent dans plusieurs groupes surveillés presque en même temps, par exemple 4 groupes en 15 secondes, quel que soit le contenu. Le bot supprime ces messages et exclut l'auteur. L'écart est mesuré sur l'heure d'envoi donnée par WhatsApp, un message reçu en retard compte donc quand même. Les admins d'un groupe de la communauté (si « Épargner les admins » est activé) et la whitelist ne sont pas concernés.
 
+L'option « Bloquer les messages dès l'arrivée » (désactivée par défaut) supprime le message et exclut l'auteur s'il poste moins de 10 secondes après avoir rejoint le groupe. Les mêmes exceptions s'appliquent. Même sans cette option, le bot garde 60 jours, dans `events.db`, l'heure d'arrivée de chaque nouveau membre et le délai avant son premier message, sans le contenu, pour aider à choisir la durée.
+
 Pour un groupe rattaché à une communauté, l'exclusion retire la personne de la communauté entière, ce qui demande que le bot soit admin de la communauté. Si WhatsApp refuse, le bot la retire de chaque groupe de la communauté où il est admin, elle reste alors membre de la communauté, et l'historique affiche un avertissement avec le code d'erreur.
 
 ## Limites de requêtes
