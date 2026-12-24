@@ -78,6 +78,8 @@ WhatsApp limite le nombre de requêtes par compte. Le bot n'en envoie que pour s
 
 WhatsApp refuse parfois une suppression après coup (code 479). Le bot la relance alors jusqu'à trois fois avec une liste de membres à jour. L'historique affiche un avertissement à chaque refus, et une erreur si le message est resté visible.
 
+Un téléphone qui ne peut pas déchiffrer une suppression la redemande, parfois des heures plus tard s'il était éteint. Le bot renvoie alors une nouvelle suppression, pendant trois jours au maximum.
+
 Les messages envoyés pendant une coupure de moins d'une heure sont filtrés à la reconnexion. Après une coupure, le bot se reconnecte avec un délai qui double à chaque essai, jusqu'à cinq minutes. Si WhatsApp ferme la session parce qu'un autre appareil l'a reprise, il fait deux essais à dix secondes d'intervalle puis s'arrête. Un bouton Reconnecter apparaît alors dans l'interface.
 
 ## Historique

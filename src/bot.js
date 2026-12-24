@@ -15,7 +15,7 @@ import makeWASocket, {
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { DATA_DIR, getConfig } from './config.js';
-import { addEvent, countStrikes } from './db.js';
+import { addEvent, countStrikes, findDelete, saveDelete } from './db.js';
 import { albumParentId, extractText, findSpam, isNewPost } from './filter.js';
 import { pictureVersion, syncPictures } from './pictures.js';
 
@@ -26,7 +26,9 @@ const KICK_MEMORY_MS = 10 * 60 * 1000;
 const REFUSED_MAX_RETRIES = 2;
 const DELETE_MAX_ATTEMPTS = 4;
 const DELETE_RETRY_MS = 5000;
-const DELETE_MEMORY_MS = 5 * 60 * 1000;
+const RESEND_DELAY_MS = 8000;
+const RESEND_GAP_MS = 5 * 60 * 1000;
+const RESEND_MAX = 6;
 const CATCH_UP_MS = 60 * 60 * 1000;
 const BURST_MEMORY_MS = 15 * 60 * 1000;
 const logger = pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' });
@@ -43,7 +45,7 @@ let lastActionAt = 0;
 const recentKicks = new Map();
 const albums = new Map();
 const bursts = new Map();
-const pendingDeletes = new Map();
+const resends = new Map();
 const seenMessages = new Map();
 
 export function log(msg, extra = {}, level = 'info') {
@@ -179,10 +181,8 @@ function alreadySeen(key) {
 // sendMessage resolves before WhatsApp accepts the delete. A refusal only shows up
 // later as an ERROR status on our own message, see onMessagesUpdate.
 async function deleteMessage(key, attempt = 1) {
-  const now = Date.now();
-  for (const [id, p] of pendingDeletes) if (now - p.at > DELETE_MEMORY_MS) pendingDeletes.delete(id);
   const messageId = generateMessageIDV2(sock.user?.id);
-  pendingDeletes.set(messageId, { key, attempt, at: now });
+  saveDelete(messageId, key, attempt);
   await enqueueAction(() =>
     sock.sendMessage(key.remoteJid, { delete: key }, { messageId, useCachedGroupMetadata: attempt === 1 }),
   );
@@ -190,9 +190,8 @@ async function deleteMessage(key, attempt = 1) {
 
 function onMessagesUpdate(updates) {
   for (const { key, update } of updates) {
-    const pending = update.status === WAMessageStatus.ERROR && pendingDeletes.get(key.id);
+    const pending = update.status === WAMessageStatus.ERROR && findDelete(key.id);
     if (!pending) continue;
-    pendingDeletes.delete(key.id);
     const group = state.groups.get(pending.key.remoteJid)?.subject || pending.key.remoteJid;
     const code = update.messageStubParameters?.[0] || 'inconnu';
     if (pending.attempt >= DELETE_MAX_ATTEMPTS) {
@@ -204,6 +203,43 @@ function onMessagesUpdate(updates) {
       deleteMessage(pending.key, pending.attempt + 1).catch((e) => log(`Erreur suppression dans ${group}: ${e.message}`, {}, 'error'));
     }, DELETE_RETRY_MS * pending.attempt);
   }
+}
+
+// A phone that cannot decrypt a delete asks for it again. Baileys would resend it without
+// the admin revoke attribute, which WhatsApp rejects, and forgets it after 5 minutes.
+// Withhold that resend and send a new delete: Baileys has just reset the group's
+// sender key distribution, so this one reaches every member with the key.
+function interceptDeleteResends(current) {
+  const manager = current.messageRetryManager;
+  if (!manager) return;
+  const getRecent = manager.getRecentMessage.bind(manager);
+  manager.getRecentMessage = (to, id) => (findDelete(id) ? undefined : getRecent(to, id));
+}
+
+async function onResendRequest({ id }) {
+  const target = findDelete(id)?.key;
+  if (target) scheduleResend(target);
+  return undefined;
+}
+
+function scheduleResend(key) {
+  const k = `${key.remoteJid}|${key.id}`;
+  const r = resends.get(k) || { count: 0, lastAt: 0, timer: null };
+  resends.set(k, r);
+  if (r.timer || r.count >= RESEND_MAX) return;
+  r.timer = setTimeout(
+    () => {
+      r.timer = null;
+      if (state.status !== 'open') return;
+      r.count += 1;
+      r.lastAt = Date.now();
+      const group = state.groups.get(key.remoteJid)?.subject || key.remoteJid;
+      deleteMessage(key)
+        .then(() => log(`Suppression renvoyée dans ${group}, des téléphones n'avaient pas pu la lire (envoi ${r.count})`))
+        .catch((e) => log(`Erreur suppression dans ${group}: ${e.message}`, {}, 'error'));
+    },
+    Math.max(RESEND_DELAY_MS, r.lastAt + RESEND_GAP_MS - Date.now()),
+  );
 }
 
 async function handleMessage(m) {
@@ -441,8 +477,10 @@ export async function start() {
     markOnlineOnConnect: false,
     syncFullHistory: false,
     cachedGroupMetadata: async (jid) => state.groups.get(jid),
+    getMessage: onResendRequest,
   });
   sock = current;
+  interceptDeleteResends(current);
 
   current.ev.on('creds.update', saveCreds);
 

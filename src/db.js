@@ -33,6 +33,12 @@ db.exec(`
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS deletes (
+    id      TEXT PRIMARY KEY,
+    target  TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    at      INTEGER NOT NULL
+  );
 `);
 
 db.prepare('DELETE FROM events WHERE at < ?').run(new Date(Date.now() - RETENTION_DAYS * 86400000).toISOString());
@@ -152,6 +158,19 @@ export function getStats() {
     )
     .get(midnight.toISOString());
   return { deleted: r.deleted, kicked: r.kicked, today: r.today, lastActionAt: r.lastActionAt, since: r.since };
+}
+
+const DELETE_RETENTION_MS = 3 * 86400000;
+
+export function saveDelete(id, target, attempt) {
+  const now = Date.now();
+  db.prepare('DELETE FROM deletes WHERE at < ?').run(now - DELETE_RETENTION_MS);
+  db.prepare('INSERT OR REPLACE INTO deletes (id, target, attempt, at) VALUES (?, ?, ?, ?)').run(id, JSON.stringify(target), attempt, now);
+}
+
+export function findDelete(id) {
+  const r = db.prepare('SELECT target, attempt FROM deletes WHERE id = ?').get(id);
+  return r && { key: JSON.parse(r.target), attempt: r.attempt };
 }
 
 export function createSession(tokenHash, createdAt, expiresAt) {
